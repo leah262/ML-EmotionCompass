@@ -39,7 +39,10 @@ from typing import Dict, List, Any
 # For every scenario we store the "intent" of each modality. The mock builders
 # below translate this intent into the concrete structures of each library.
 
-SUPPORTED_SCENARIOS = ["bored", "uncomfortable", "engaged", "interested", "neutral"]
+SUPPORTED_SCENARIOS = [
+    "bored", "uncomfortable", "engaged", "interested",
+    "excited", "anxious", "defensive", "neutral",
+]
 
 # DeepFace emotion weights (relative, will be normalized to sum to 100).
 _DEEPFACE_PROFILES: Dict[str, Dict[str, float]] = {
@@ -47,6 +50,9 @@ _DEEPFACE_PROFILES: Dict[str, Dict[str, float]] = {
     "uncomfortable": {"sad": 35, "fear": 22, "neutral": 20, "disgust": 12, "angry": 7, "surprise": 3, "happy": 1},
     "engaged":       {"happy": 45, "neutral": 30, "surprise": 15, "sad": 4, "angry": 3, "fear": 2, "disgust": 1},
     "interested":    {"surprise": 38, "happy": 30, "neutral": 22, "fear": 5, "sad": 3, "angry": 1, "disgust": 1},
+    "excited":       {"happy": 78, "surprise": 13, "neutral": 5, "sad": 1, "angry": 1, "fear": 1, "disgust": 1},
+    "anxious":       {"sad": 38, "fear": 32, "neutral": 12, "happy": 8, "angry": 6, "disgust": 2, "surprise": 2},
+    "defensive":     {"angry": 35, "disgust": 20, "sad": 18, "neutral": 15, "happy": 8, "fear": 2, "surprise": 2},
     "neutral":       {"neutral": 70, "happy": 10, "sad": 8, "surprise": 5, "angry": 3, "fear": 2, "disgust": 2},
 }
 
@@ -59,6 +65,9 @@ _MEDIAPIPE_PROFILES: Dict[str, Dict[str, float]] = {
     "uncomfortable": {"gaze_offset": 0.060, "mouth_open": 0.012},
     "engaged":       {"gaze_offset": 0.008, "mouth_open": 0.040},
     "interested":    {"gaze_offset": 0.005, "mouth_open": 0.030},
+    "excited":       {"gaze_offset": 0.012, "mouth_open": 0.050},
+    "anxious":       {"gaze_offset": 0.037, "mouth_open": 0.018},
+    "defensive":     {"gaze_offset": 0.044, "mouth_open": 0.012},
     "neutral":       {"gaze_offset": 0.015, "mouth_open": 0.015},
 }
 
@@ -68,6 +77,9 @@ _AUDIO_PROFILES: Dict[str, Dict[str, float]] = {
     "uncomfortable": {"stress": 55, "angry": 20, "neutral": 18, "calm": 7},
     "engaged":       {"calm": 30, "neutral": 45, "stress": 18, "angry": 7},
     "interested":    {"neutral": 40, "calm": 40, "stress": 15, "angry": 5},
+    "excited":       {"stress": 48, "neutral": 25, "calm": 22, "angry": 5},
+    "anxious":       {"stress": 82, "neutral": 10, "angry": 5, "calm": 3},
+    "defensive":     {"stress": 66, "angry": 18, "neutral": 10, "calm": 6},
     "neutral":       {"neutral": 60, "calm": 30, "stress": 7, "angry": 3},
 }
 
@@ -78,6 +90,9 @@ _ROBERTA_PROFILES: Dict[str, Dict[str, float]] = {
     "uncomfortable": {"LABEL_0": 70, "LABEL_1": 22, "LABEL_2": 8},
     "engaged":       {"LABEL_0": 8,  "LABEL_1": 27, "LABEL_2": 65},
     "interested":    {"LABEL_0": 10, "LABEL_1": 30, "LABEL_2": 60},
+    "excited":       {"LABEL_0": 10, "LABEL_1": 15, "LABEL_2": 75},
+    "anxious":       {"LABEL_0": 62, "LABEL_1": 28, "LABEL_2": 10},
+    "defensive":     {"LABEL_0": 72, "LABEL_1": 20, "LABEL_2": 8},
     "neutral":       {"LABEL_0": 20, "LABEL_1": 60, "LABEL_2": 20},
 }
 
@@ -91,8 +106,8 @@ def _normalize_scenario(scenario: str) -> str:
         return "neutral"
     key = scenario.strip().lower()
     # Allow a couple of friendly aliases.
-    aliases = {"anxious": "uncomfortable", "stress": "uncomfortable",
-               "stressed": "uncomfortable", "happy": "engaged"}
+    aliases = {"stress": "anxious", "stressed": "anxious", "anxiety": "anxious",
+               "happy": "excited"}
     key = aliases.get(key, key)
     return key if key in _DEEPFACE_PROFILES else "neutral"
 

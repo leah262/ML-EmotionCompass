@@ -1,0 +1,21 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+body {
+  margin: 0;
+  font-family: Inter, system-ui, -apple-system, sans-serif;
+  min-height: 100vh;
+}
+
+.glass {
+  @apply rounded-2xl border border-white/10 bg-white/5 backdrop-blur-md;
+}
+
+.metric-bar {
+  @apply h-2 rounded-full bg-slate-800 overflow-hidden;
+}
+
+.metric-fill {
+  @apply h-full rounded-full transition-all duration-500;
+}

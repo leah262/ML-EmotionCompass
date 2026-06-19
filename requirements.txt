@@ -1,2 +1,14 @@
 numpy
 torch
+pandas
+opencv-python
+deepface
+mediapipe
+moviepy
+librosa
+soundfile
+openai-whisper
+transformers
+torchaudio
+accelerate
+kagglehub

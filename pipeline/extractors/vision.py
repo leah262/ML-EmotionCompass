@@ -43,10 +43,24 @@ class VisionExtractor:
                 frame_idx += 1
                 continue
 
+            import mediapipe as mp
+
             frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
-            mp_result = mesh.process(frame_rgb)
-            if mp_result.multi_face_landmarks:
-                mediapipe_frames.append(mp_result)
+            mp_image = mp.Image(
+                image_format=mp.ImageFormat.SRGB,
+                data=np.ascontiguousarray(frame_rgb),
+            )
+            detection = mesh.detect(mp_image)
+            if detection.face_landmarks:
+                class _LandmarkList:
+                    def __init__(self, landmark: Any) -> None:
+                        self.landmark = landmark
+
+                class _Result:
+                    def __init__(self, face: Any) -> None:
+                        self.multi_face_landmarks = [face]
+
+                mediapipe_frames.append(_Result(_LandmarkList(detection.face_landmarks[0])))
 
             try:
                 face_result = DeepFace.analyze(

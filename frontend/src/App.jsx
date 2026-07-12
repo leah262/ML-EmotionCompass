@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchAnalytics } from "./api/client";
 import Dashboard from "./components/Dashboard.jsx";
 import WebcamStream from "./components/WebcamStream.jsx";
@@ -13,67 +13,83 @@ export default function App() {
   const [latestResult, setLatestResult] = useState(null);
   const [insights, setInsights] = useState([]);
   const [analytics, setAnalytics] = useState(null);
+  const [recommendation, setRecommendation] = useState(null);
   const [error, setError] = useState(null);
+  const lastTipRef = useRef("");
 
   const handleResult = useCallback((result) => {
     setLatestResult(result);
     setError(null);
-    if (result.insight) {
-      setInsights((prev) => [
-        {
-          timestamp: Date.now(),
-          message: result.insight,
-          state: result.smoothed_state,
-        },
-        ...prev,
-      ].slice(0, 30));
-    }
-  }, []);
 
-  const handleError = useCallback((message) => {
-    setError(message);
+    if (result.recommendation) {
+      setRecommendation(result.recommendation);
+      if (result.recommendation !== lastTipRef.current) {
+        lastTipRef.current = result.recommendation;
+        setInsights((prev) =>
+          [
+            {
+              timestamp: Date.now(),
+              message: result.recommendation,
+              state: result.smoothed_state,
+              kind: "recommendation",
+            },
+            ...prev,
+          ].slice(0, 30)
+        );
+      }
+    } else if (result.insight) {
+      setInsights((prev) => {
+        if (prev[0]?.message === result.insight) return prev;
+        return [
+          {
+            timestamp: Date.now(),
+            message: result.insight,
+            state: result.smoothed_state,
+            kind: "insight",
+          },
+          ...prev,
+        ].slice(0, 30);
+      });
+    }
   }, []);
 
   useEffect(() => {
     if (!enabled) return undefined;
     const timer = setInterval(async () => {
       try {
-        const data = await fetchAnalytics(sessionId);
-        setAnalytics(data);
+        setAnalytics(await fetchAnalytics(sessionId));
       } catch {
-        /* backend may still be warming up */
+        /* warming up */
       }
     }, 4000);
     return () => clearInterval(timer);
   }, [enabled, sessionId]);
 
-  const toggle = useMemo(
-    () => () => setEnabled((value) => !value),
-    []
-  );
-
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950">
-      {error && (
-        <div className="mx-auto max-w-7xl px-6 pt-4">
-          <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
-            {error}
-          </div>
-        </div>
-      )}
+    <div className="app-root">
+      {error && <div className="toast-error">{error}</div>}
       <Dashboard
         latestResult={latestResult}
         insights={insights}
         analytics={analytics}
         enabled={enabled}
-        onToggle={toggle}
+        recommendation={recommendation}
+        onToggle={() => {
+          setEnabled((v) => !v);
+          if (enabled) {
+            setRecommendation(null);
+            setInsights([]);
+            setLatestResult(null);
+            lastTipRef.current = "";
+          }
+        }}
         sessionId={sessionId}
       >
         <WebcamStream
           sessionId={sessionId}
           enabled={enabled}
           onResult={handleResult}
-          onError={handleError}
+          onError={setError}
         />
       </Dashboard>
     </div>

@@ -64,6 +64,7 @@ class ProcessFrameResponse(BaseModel):
     cooldown_active: bool
     window_size: int
     insight: Optional[str]
+    recommendation: Optional[str] = None
     errors: List[str]
     face_detected: bool
 
@@ -84,7 +85,8 @@ def process_frame(payload: ProcessFrameRequest) -> Dict[str, Any]:
         return result
     except Exception as exc:
         logger.exception("process-frame failed")
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
+        detail = str(exc).strip() or repr(exc) or type(exc).__name__
+        raise HTTPException(status_code=500, detail=detail) from exc
 
 
 @app.get("/api/analytics")
@@ -115,4 +117,5 @@ def meta() -> Dict[str, Any]:
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)
+    # reload=False avoids extra process + stalls while heavy deps import
+    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=False)

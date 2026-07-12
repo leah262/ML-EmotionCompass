@@ -3,5 +3,6 @@ __pycache__/
 .venv/
 venv/
 data/
+models/
 social_model.pth
 *.log

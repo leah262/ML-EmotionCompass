@@ -27,10 +27,17 @@ STATE_COLORS = {
     "Uncomfortable": "#f97316",
 }
 
-# Sliding window + cooldown (Page 10 architecture)
-SLIDING_WINDOW_SIZE = 12
-COOLDOWN_SECONDS = 4.0
-MIN_STATE_CONFIDENCE = 0.45
+# Live smoothing — keep these light so the UI can follow real changes
+SLIDING_WINDOW_SIZE = 5
+COOLDOWN_SECONDS = 1.2
+MIN_STATE_CONFIDENCE = 0.35
+# Soften overconfident MLP softmax (higher = less peaky / more realistic %)
+SOFTMAX_TEMPERATURE = 2.8
+
+# Live inference speed: skip Whisper / HF audio classifiers (they freeze the UI on CPU).
+# Face blendshapes + mic energy still drive stress / negative tone / Uncomfortable.
+LIVE_FAST_MODE = True
+LIVE_SKIP_DEEPFACE = True  # MediaPipe expressions are enough and much faster
 
 # Batch extraction defaults
 DEFAULT_SAMPLE_INTERVAL_SEC = 1.5

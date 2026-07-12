@@ -9,15 +9,15 @@ from config import FEATURE_DIM, NUM_CLASSES
 
 
 class SocialUnderstandingModel(nn.Module):
-    """MLP: feature_dim -> 32 -> 16 -> num_classes."""
+    """MLP: feature_dim -> 64 -> 32 -> num_classes."""
 
     def __init__(
         self,
         input_dim: int = FEATURE_DIM,
-        hidden1: int = 32,
-        hidden2: int = 16,
+        hidden1: int = 64,
+        hidden2: int = 32,
         num_classes: int = NUM_CLASSES,
-        dropout: float = 0.1,
+        dropout: float = 0.2,
     ) -> None:
         super().__init__()
         self.net = nn.Sequential(

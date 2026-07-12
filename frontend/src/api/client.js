@@ -11,8 +11,16 @@ export async function processFrame({ sessionId, frameBase64, audioBase64 }) {
     }),
   });
   if (!response.ok) {
-    const detail = await response.text();
-    throw new Error(detail || "Failed to process frame");
+    let message = `Failed to process frame (${response.status})`;
+    try {
+      const body = await response.json();
+      if (body?.detail) {
+        message = typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail);
+      }
+    } catch {
+      /* ignore parse errors */
+    }
+    throw new Error(message || "Failed to process frame");
   }
   return response.json();
 }

@@ -1,4 +1,4 @@
-"""Actionable coaching tips when a social state repeats with high confidence."""
+"""Coaching tips when a social-facing state remains stable."""
 
 from __future__ import annotations
 
@@ -6,40 +6,35 @@ import time
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
-# Shown when the same state stays dominant for several high-confidence frames.
+# Shown when the same state stays dominant for several usable readings.
 STATE_RECOMMENDATIONS: Dict[str, List[str]] = {
     "Bored": [
         "Try making the conversation more interesting — add a story, joke, or concrete example.",
-        "Change the topic to something they care about, or ask what they'd rather discuss.",
-        "Invite them in with an open question instead of a long monologue.",
-        "Speed up the pace: shorter points, more interaction, less lecturing.",
+        "Energy looks low. Change the pace or ask a short interactive question.",
     ],
     "Engaged": [
-        "Great — keep this energy. Continue the current thread while it's working.",
-        "Deepen the topic with a follow-up question while attention is high.",
-        "Acknowledge their focus: summarize together and move to the next clear step.",
+        "Engagement looks sustained — keep the current flow and deepen the topic.",
+        "This is a good moment to invite a short contribution or follow-up.",
     ],
     "Interested": [
-        "They're leaning in — share more detail or a hands-on example now.",
-        "Ask what part interests them most and expand on that.",
-        "Offer a next step (demo, resource, or plan) while curiosity is strong.",
+        "Attention looks elevated — invite a question or brief reflection.",
+        "Curiosity cues are repeating. Expand on what just caught interest.",
     ],
     "Uncomfortable": [
-        "Slow down and check in: 'Does this pace feel okay?'",
-        "Switch to a lighter or safer topic and give them space to respond.",
-        "Reduce pressure — shorter questions, softer tone, offer a short break.",
-        "Avoid pushing for answers; listen more and validate how they feel.",
+        "Discomfort cues are sustained — slow down and check in without assuming a cause.",
+        "Offer a pause, clearer next step, or a softer question.",
     ],
 }
 
 
 @dataclass
 class RecommendationTracker:
-    """Fires a tip when one state repeats with high confidence (max once / 30s)."""
+    """Fire a tip after a short stable streak; at most once per cooldown window."""
 
-    min_repeats: int = 5
-    min_confidence: float = 0.65
-    cooldown_seconds: float = 30.0
+    # Live confidence is intentionally soft; require a short streak, not 65% certainty.
+    min_repeats: int = 3
+    min_confidence: float = 0.40
+    cooldown_seconds: float = 18.0
 
     _streak_state: Optional[str] = None
     _streak_count: int = 0
@@ -52,8 +47,10 @@ class RecommendationTracker:
         now = time.time()
 
         if confidence < self.min_confidence:
-            self._streak_state = None
-            self._streak_count = 0
+            # Soft reset: do not wipe the streak on one low-confidence frame.
+            self._streak_count = max(0, self._streak_count - 1)
+            if self._streak_count == 0:
+                self._streak_state = None
             return None
 
         if state == self._streak_state:
@@ -83,13 +80,3 @@ class RecommendationTracker:
     @property
     def active_tip(self) -> Optional[str]:
         return self._last_tip
-
-
-class RecommendationRegistry:
-    def __init__(self) -> None:
-        self._sessions: Dict[str, RecommendationTracker] = {}
-
-    def get(self, session_id: str) -> RecommendationTracker:
-        if session_id not in self._sessions:
-            self._sessions[session_id] = RecommendationTracker()
-        return self._sessions[session_id]

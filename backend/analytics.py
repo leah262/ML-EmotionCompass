@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+import threading
 from collections import Counter, deque
 from dataclasses import dataclass, field
 from typing import Any, Deque, Dict, List
@@ -14,14 +15,9 @@ from config import FEATURE_NAMES, STATE_NAMES
 class AnalyticsStore:
     max_events: int = 500
     events: Deque[Dict[str, Any]] = field(default_factory=deque)
-    state_counts: Counter = field(default_factory=Counter)
-    feature_sums: Dict[str, float] = field(default_factory=lambda: {n: 0.0 for n in FEATURE_NAMES})
-    total_frames: int = 0
-
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     def __post_init__(self) -> None:
         self.events = deque(maxlen=self.max_events)
-        self.state_counts = Counter()
-        self.feature_sums = {n: 0.0 for n in FEATURE_NAMES}
 
     def record(
         self,
@@ -32,11 +28,6 @@ class AnalyticsStore:
         confidence: float,
         insight: str | None = None,
     ) -> None:
-        self.total_frames += 1
-        self.state_counts[smoothed_state] += 1
-        for name in FEATURE_NAMES:
-            self.feature_sums[name] += float(features.get(name, 0.0))
-
         event = {
             "timestamp": time.time(),
             "session_id": session_id,
@@ -46,16 +37,32 @@ class AnalyticsStore:
             "confidence": confidence,
             "insight": insight,
         }
-        self.events.appendleft(event)
+        with self._lock:
+            self.events.appendleft(event)
 
-    def snapshot(self) -> Dict[str, Any]:
+    def snapshot(self, session_id: str) -> Dict[str, Any]:
+        """Return only one authenticated caller's bounded session history."""
+        with self._lock:
+            session_events = [
+                event for event in self.events if event["session_id"] == session_id
+            ]
+        state_counts = Counter(
+            event["smoothed_state"] for event in session_events
+        )
         avg_features = {
-            name: (self.feature_sums[name] / self.total_frames if self.total_frames else 0.0)
+            name: (
+                sum(float(event["features"].get(name, 0.0)) for event in session_events)
+                / len(session_events)
+                if session_events
+                else 0.0
+            )
             for name in FEATURE_NAMES
         }
         return {
-            "total_frames": self.total_frames,
-            "state_distribution": {s: self.state_counts.get(s, 0) for s in STATE_NAMES},
+            "total_frames": len(session_events),
+            "state_distribution": {
+                state: state_counts.get(state, 0) for state in STATE_NAMES
+            },
             "average_features": avg_features,
-            "recent_events": list(self.events)[:50],
+            "recent_events": session_events[:50],
         }

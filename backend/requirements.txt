@@ -1,18 +1,9 @@
-fastapi
-uvicorn[standard]
-python-multipart
-pydantic
-numpy
-pandas
-opencv-python
-torch
-torchaudio
-deepface
-mediapipe>=0.10.30
-openai-whisper
-transformers
-librosa
-soundfile
-moviepy
-accelerate
-tf-keras
+fastapi==0.137.2
+uvicorn[standard]==0.49.0
+pydantic==2.13.4
+numpy==1.26.4
+opencv-contrib-python==4.11.0.86
+torch==2.12.1
+# 0.10.35 attempts non-optional Clearcut telemetry. 0.10.21 is the last
+# verified pre-telemetry wheel and still supports the Tasks API used here.
+mediapipe==0.10.21

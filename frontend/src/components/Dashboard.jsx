@@ -1,18 +1,10 @@
-const FEATURES = [
-  { key: "happy", label: "Smile", color: "#0d9488" },
-  { key: "eye_contact", label: "Eye contact", color: "#0284c7" },
-  { key: "sad", label: "Sadness", color: "#6366f1" },
-  { key: "audio_stress", label: "Voice stress", color: "#ea580c" },
-  { key: "neg_sentiment", label: "Negative tone", color: "#e11d48" },
-  { key: "context_trigger", label: "Stress alert", color: "#ca8a04" },
-];
-
-const STATE_META = {
-  Engaged: { hint: "You look focused and present", color: "#0d9488" },
-  Interested: { hint: "You look curious and involved", color: "#0284c7" },
-  Bored: { hint: "Attention seems to be drifting", color: "#64748b" },
-  Uncomfortable: { hint: "Possible stress or discomfort", color: "#ea580c" },
-};
+/** Presentation-aligned dashboard for live state, signals, and session history. */
+import {
+  FEATURE_COLORS,
+  STATE_COLORS as FALLBACK_STATE_COLORS,
+  STATE_ICONS,
+  STATE_ORDER,
+} from "../config/states";
 
 function Signal({ label, value, color }) {
   const pct = Math.round((value ?? 0) * 100);
@@ -39,15 +31,31 @@ export default function Dashboard({
   enabled,
   onToggle,
   recommendation,
+  modelSchema,
   children,
 }) {
+  const palette = modelSchema?.state_colors ?? analytics?.state_colors ?? FALLBACK_STATE_COLORS;
+  const descriptions = modelSchema?.state_descriptions ?? analytics?.state_descriptions ?? {};
+  const featureNames = modelSchema?.feature_names ?? analytics?.feature_names ?? [];
+  const featureLabels = modelSchema?.feature_labels ?? analytics?.feature_labels ?? {};
+  const featureSchema = featureNames.map((key, index) => ({
+    key,
+    label: featureLabels[key] ?? key,
+    color: FEATURE_COLORS[index % FEATURE_COLORS.length],
+  }));
+  const colorForState = (name) => palette[name] ?? FALLBACK_STATE_COLORS[name] ?? "#94a3b8";
+
   const features = latestResult?.features ?? {};
   const probabilities = latestResult?.probabilities ?? {};
   const state = latestResult?.smoothed_state;
-  const meta = STATE_META[state] || { hint: "Press Start to begin", color: "#94a3b8" };
+  const moodColor = latestResult?.state_color ?? colorForState(state);
+  const hint = descriptions[state] ?? "Press Start to begin";
   const confidence = Math.round((latestResult?.smoothed_confidence ?? 0) * 100);
-  const sortedOdds = Object.entries(probabilities).sort((a, b) => b[1] - a[1]);
+  const sortedOdds = STATE_ORDER.filter((name) => name in probabilities).map(
+    (name) => [name, probabilities[name]]
+  );
   const tip = recommendation || latestResult?.recommendation;
+  const frameCount = analytics?.total_frames ?? 0;
 
   return (
     <div className="page">
@@ -62,28 +70,43 @@ export default function Dashboard({
 
       <header className="header">
         <div className="header__brand">
-          <span className="logo-mark" aria-hidden />
+          <span className="logo-mark" aria-hidden>
+            <i />
+          </span>
           <div>
             <h1>EmotionCompass</h1>
-            <p>Sees your face and voice · tells you the social vibe</p>
+            <p>Real-time multimodal social-state guidance</p>
           </div>
         </div>
-        <button
-          type="button"
-          className={`cta ${enabled ? "cta--stop" : "cta--go"}`}
-          onClick={onToggle}
-        >
-          {enabled ? "Stop session" : "Start session"}
-        </button>
+        <div className="header__actions">
+          <span className={`system-status ${enabled ? "is-live" : ""}`}>
+            <i />
+            {enabled ? "Live analysis" : "Ready"}
+          </span>
+          <button
+            type="button"
+            className={`cta ${enabled ? "cta--stop" : "cta--go"}`}
+            onClick={onToggle}
+          >
+            {enabled ? "Stop session" : "Start session"}
+          </button>
+        </div>
       </header>
 
       <section className="hero-grid">
         <div className="camera-wrap">{children}</div>
 
-        <div className="mood" style={{ "--mood": meta.color }}>
-          <p className="mood__eyebrow">Your vibe right now</p>
-          <h2 className="mood__state">{enabled ? state || "Reading…" : "Not started"}</h2>
-          <p className="mood__hint">{enabled ? meta.hint : "Camera and mic turn on when you start"}</p>
+        <div className="mood" style={{ "--mood": moodColor }}>
+          <div className="mood__title-row">
+            <p className="mood__eyebrow">Your social cue right now</p>
+            <span className="mood__icon" aria-hidden>
+              {enabled && state ? STATE_ICONS[state] : "·"}
+            </span>
+          </div>
+          <h2 className="mood__state">
+            {enabled ? state || "Calibrating…" : "Not started"}
+          </h2>
+          <p className="mood__hint">{enabled ? hint : "Camera and mic turn on when you start"}</p>
 
           <div className="mood__meter">
             <div className="mood__meter-bar">
@@ -101,14 +124,14 @@ export default function Dashboard({
               <div key={name} className="odds-line">
                 <span
                   className="odds-dot"
-                  style={{ background: STATE_META[name]?.color || "#94a3b8" }}
+                  style={{ background: colorForState(name) }}
                 />
                 <span className="odds-name">{name}</span>
                 <div className="odds-track">
                   <i
                     style={{
                       width: `${Math.round(prob * 100)}%`,
-                      background: STATE_META[name]?.color || "#94a3b8",
+                      background: colorForState(name),
                     }}
                   />
                 </div>
@@ -122,10 +145,13 @@ export default function Dashboard({
       <section className="signals">
         <div className="section-head">
           <h3>Signals we measure</h3>
-          <p>Smile & sadness come from your face. Voice stress needs the mic.</p>
+          <p>
+            Perception layer · facial blendshapes, gaze, and bounded voice
+            prosody.
+          </p>
         </div>
         <div className="signals__grid">
-          {FEATURES.map((f) => (
+          {featureSchema.map((f) => (
             <Signal
               key={f.key}
               label={f.label}
@@ -140,7 +166,7 @@ export default function Dashboard({
         <div className="block">
           <div className="section-head">
             <h3>Live notes</h3>
-            <p>Tips when a feeling stays strong for several readings.</p>
+            <p>Actionable guidance after a cue remains stable.</p>
           </div>
           <div className="notes">
             {!insights.length && (
@@ -164,16 +190,18 @@ export default function Dashboard({
         <div className="block">
           <div className="section-head">
             <h3>This session</h3>
-            <p>Quick counts while you run.</p>
+            <p>Smoothed decisions from the current private session.</p>
           </div>
           <div className="chips">
             <div className="chip">
-              <strong>{analytics?.total_frames ?? 0}</strong>
+              <strong>{frameCount}</strong>
               <span>frames read</span>
             </div>
-            {Object.entries(analytics?.state_distribution ?? {}).map(([name, count]) => (
+            {STATE_ORDER.map((name) => (
               <div key={name} className="chip">
-                <strong style={{ color: STATE_META[name]?.color }}>{count}</strong>
+                <strong style={{ color: colorForState(name) }}>
+                  {analytics?.state_distribution?.[name] ?? 0}
+                </strong>
                 <span>{name}</span>
               </div>
             ))}
@@ -183,6 +211,16 @@ export default function Dashboard({
           )}
         </div>
       </section>
+
+      <footer className="footer">
+        <span>Perception</span>
+        <i>→</i>
+        <span>13-feature contract</span>
+        <i>→</i>
+        <span>MLP decision</span>
+        <i>→</i>
+        <span>EMA guidance</span>
+      </footer>
     </div>
   );
 }

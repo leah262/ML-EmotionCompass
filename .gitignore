@@ -7,15 +7,18 @@ venv/
 env/
 *.egg-info/
 
-# ML artifacts (regenerate locally)
-social_model.pth
-backend/social_model.pth
+# Local datasets and generated training artifacts
+DB/
 backend/data/
+backend/affect_model.pth
+backend/affect_model.pth.sha256
+backend/models/
 *.pkl
 
 # Node
 frontend/node_modules/
 frontend/dist/
+frontend/.vite/
 
 # IDE / OS
 .idea/
@@ -24,5 +27,8 @@ frontend/dist/
 Thumbs.db
 
 # Env secrets
-.env
-.env.local
+.env*
+!.env.example
+!.env.development
+local.env
+

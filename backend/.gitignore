@@ -4,5 +4,6 @@ __pycache__/
 venv/
 data/
 models/
-social_model.pth
+affect_model.pth
+affect_model.pth.sha256
 *.log

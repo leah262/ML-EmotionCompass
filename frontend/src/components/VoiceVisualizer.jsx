@@ -1,3 +1,4 @@
+/** Lightweight microphone-level visualization; no audio leaves this component. */
 import { useEffect, useState } from "react";
 
 const BAR_COUNT = 28;

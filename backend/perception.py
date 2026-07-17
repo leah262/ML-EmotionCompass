@@ -1,12 +1,13 @@
-"""Lazy-loaded perception models for batch and live inference."""
+"""Bounded media decoding and the shared live-aligned perception primitives."""
 
 from __future__ import annotations
 
 import base64
-import logging
-import os
-import tempfile
-import urllib.request
+import binascii
+import hashlib
+import hmac
+import io
+import wave
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
@@ -16,24 +17,16 @@ import numpy as np
 
 from config import (
     BASE_DIR,
-    DEFAULT_AUDIO_MODEL,
     DEFAULT_AUDIO_SR,
-    DEFAULT_SENTIMENT_MODEL,
-    DEFAULT_WHISPER_MODEL,
+    MAX_AUDIO_SECONDS,
+    MAX_IMAGE_BYTES,
+    MAX_IMAGE_PIXELS,
 )
 
-logger = logging.getLogger(__name__)
-
-AUDIO_STRESS_ALIASES = {
-    "stress", "stressed", "anxious", "anxiety",
-    "angry", "anger", "fear", "fearful", "disgust",
-}
-
-FACE_LANDMARKER_URL = (
-    "https://storage.googleapis.com/mediapipe-models/"
-    "face_landmarker/face_landmarker/float16/1/face_landmarker.task"
-)
 FACE_LANDMARKER_PATH = BASE_DIR / "models" / "face_landmarker.task"
+FACE_LANDMARKER_SHA256 = (
+    "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff"
+)
 
 
 @dataclass
@@ -43,40 +36,40 @@ class _LandmarkList:
 
 @dataclass
 class FaceMeshCompatResult:
-    """Landmarks + optional blendshapes for eye contact and expression cues."""
+    """Landmarks and blendshape scores consumed by ``feature_builder``."""
 
     multi_face_landmarks: Optional[List[_LandmarkList]]
     blendshapes: Dict[str, float] = field(default_factory=dict)
 
 
-def _ensure_face_landmarker_model() -> Path:
-    FACE_LANDMARKER_PATH.parent.mkdir(parents=True, exist_ok=True)
-    if FACE_LANDMARKER_PATH.exists() and FACE_LANDMARKER_PATH.stat().st_size > 0:
-        return FACE_LANDMARKER_PATH
-
-    logger.info("Downloading MediaPipe face landmarker model...")
-    urllib.request.urlretrieve(FACE_LANDMARKER_URL, FACE_LANDMARKER_PATH)
+def _verified_face_model() -> Path:
+    """Require a pre-provisioned model; production never downloads executable data."""
+    if not FACE_LANDMARKER_PATH.is_file():
+        raise FileNotFoundError(
+            f"Missing MediaPipe model at {FACE_LANDMARKER_PATH}. "
+            "Provision the official face_landmarker.task before startup."
+        )
+    digest = hashlib.sha256(FACE_LANDMARKER_PATH.read_bytes()).hexdigest()
+    if not hmac.compare_digest(digest, FACE_LANDMARKER_SHA256):
+        raise ValueError("MediaPipe model checksum mismatch")
     return FACE_LANDMARKER_PATH
 
 
 @dataclass
 class ModelRegistry:
-    whisper_model_name: str = DEFAULT_WHISPER_MODEL
-    device: int = -1
+    """Own the single MediaPipe instance; no optional fallback models exist."""
+
     _face_mesh: Any = field(default=None, init=False, repr=False)
-    _whisper: Any = field(default=None, init=False, repr=False)
-    _audio_pipe: Any = field(default=None, init=False, repr=False)
-    _sentiment_pipe: Any = field(default=None, init=False, repr=False)
 
     def face_mesh(self) -> Any:
-        """MediaPipe Tasks FaceLandmarker (solutions API removed in recent MP)."""
         if self._face_mesh is None:
             from mediapipe.tasks.python import vision
             from mediapipe.tasks.python.core import base_options as mp_base
 
-            model_path = _ensure_face_landmarker_model()
             options = vision.FaceLandmarkerOptions(
-                base_options=mp_base.BaseOptions(model_asset_path=str(model_path)),
+                base_options=mp_base.BaseOptions(
+                    model_asset_path=str(_verified_face_model())
+                ),
                 running_mode=vision.RunningMode.IMAGE,
                 num_faces=1,
                 output_face_blendshapes=True,
@@ -85,272 +78,182 @@ class ModelRegistry:
             self._face_mesh = vision.FaceLandmarker.create_from_options(options)
         return self._face_mesh
 
-    def whisper(self) -> Any:
-        if self._whisper is None:
-            import whisper
-
-            self._whisper = whisper.load_model(self.whisper_model_name)
-        return self._whisper
-
-    def audio_pipe(self) -> Any:
-        if self._audio_pipe is False:
-            raise RuntimeError("Audio classifier unavailable")
-        if self._audio_pipe is None:
-            try:
-                from transformers import pipeline
-
-                self._audio_pipe = pipeline(
-                    "audio-classification",
-                    model=DEFAULT_AUDIO_MODEL,
-                    device=self.device,
-                )
-            except Exception as exc:
-                # Mark broken so live/batch don't retry HF SSL downloads forever.
-                self._audio_pipe = False
-                logger.warning("Audio classifier load failed: %s", exc)
-                raise
-        return self._audio_pipe
-
-    def sentiment_pipe(self) -> Any:
-        if self._sentiment_pipe is False:
-            raise RuntimeError("Sentiment classifier unavailable")
-        if self._sentiment_pipe is None:
-            try:
-                from transformers import pipeline
-
-                self._sentiment_pipe = pipeline(
-                    "sentiment-analysis",
-                    model=DEFAULT_SENTIMENT_MODEL,
-                    top_k=None,
-                    device=self.device,
-                )
-            except Exception as exc:
-                self._sentiment_pipe = False
-                logger.warning("Sentiment classifier load failed: %s", exc)
-                raise
-        return self._sentiment_pipe
-
     def close(self) -> None:
         if self._face_mesh is not None:
             self._face_mesh.close()
             self._face_mesh = None
 
 
+def _decode_data_url(value: str, allowed_mime: set[str], max_bytes: int) -> bytes:
+    try:
+        header, payload = value.split(",", 1)
+    except ValueError as exc:
+        raise ValueError("Expected a base64 data URL") from exc
+    prefix = "data:"
+    suffix = ";base64"
+    if not header.startswith(prefix) or not header.endswith(suffix):
+        raise ValueError("Expected a base64 data URL")
+    mime = header[len(prefix) : -len(suffix)].lower()
+    if mime not in allowed_mime:
+        raise ValueError(f"Unsupported media type: {mime}")
+    try:
+        decoded = base64.b64decode(payload, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise ValueError("Malformed base64 payload") from exc
+    if not decoded or len(decoded) > max_bytes:
+        raise ValueError("Decoded payload size is outside the allowed range")
+    return decoded
+
+
 def decode_frame(frame_base64: str) -> np.ndarray:
-    if "," in frame_base64:
-        frame_base64 = frame_base64.split(",", 1)[1]
-    data = base64.b64decode(frame_base64)
-    arr = np.frombuffer(data, dtype=np.uint8)
-    frame = cv2.imdecode(arr, cv2.IMREAD_COLOR)
-    if frame is None:
-        raise ValueError("Could not decode image frame")
+    """Decode a bounded JPEG/PNG and reject decompression bombs by pixel count."""
+    data = _decode_data_url(
+        frame_base64,
+        {"image/jpeg", "image/png"},
+        MAX_IMAGE_BYTES,
+    )
+    frame = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if frame is None or frame.ndim != 3 or frame.shape[2] != 3:
+        raise ValueError("Invalid image")
+    height, width = frame.shape[:2]
+    if height < 32 or width < 32 or height * width > MAX_IMAGE_PIXELS:
+        raise ValueError("Image dimensions are outside the allowed range")
     return frame
 
 
-def analyze_face(frame_bgr: np.ndarray) -> Dict[str, Any]:
-    from deepface import DeepFace
-
+def decode_audio_wav(audio_base64: Optional[str]) -> np.ndarray:
+    """Decode only PCM WAV generated by the frontend; arbitrary codecs are rejected."""
+    if not audio_base64:
+        return np.zeros(0, dtype=np.float32)
+    max_samples = int(DEFAULT_AUDIO_SR * MAX_AUDIO_SECONDS)
+    data = _decode_data_url(
+        audio_base64,
+        {"audio/wav", "audio/wave", "audio/x-wav"},
+        max_samples * 4 + 4096,
+    )
     try:
-        result = DeepFace.analyze(
-            frame_bgr,
-            actions=["emotion"],
-            enforce_detection=False,
-            detector_backend="opencv",
-            silent=True,
+        with wave.open(io.BytesIO(data), "rb") as reader:
+            channels = reader.getnchannels()
+            sample_width = reader.getsampwidth()
+            source_rate = reader.getframerate()
+            frame_count = reader.getnframes()
+            if channels != 1 or sample_width != 2:
+                raise ValueError("Audio must be mono 16-bit PCM")
+            if source_rate < 8_000 or source_rate > 48_000:
+                raise ValueError("Audio sample rate is outside the allowed range")
+            if frame_count / source_rate > MAX_AUDIO_SECONDS:
+                raise ValueError("Audio duration exceeds the allowed limit")
+            raw = reader.readframes(frame_count)
+    except (wave.Error, EOFError) as exc:
+        raise ValueError("Invalid WAV container") from exc
+
+    waveform = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
+    if source_rate != DEFAULT_AUDIO_SR and waveform.size:
+        target_size = min(
+            max_samples,
+            int(round(waveform.size * DEFAULT_AUDIO_SR / source_rate)),
         )
-        if isinstance(result, list):
-            face = result[0] if result else _neutral_deepface()
-        else:
-            face = result
-        # Normalize emotion scores to 0..100 style dict for feature_builder.
-        emotions = dict(face.get("emotion") or {})
-        face = {**face, "emotion": _normalize_emotion_dict(emotions)}
-        return face
-    except Exception as exc:
-        logger.warning("DeepFace failed: %s", exc or type(exc).__name__)
-        return _neutral_deepface()
+        source_x = np.linspace(0.0, 1.0, waveform.size, endpoint=False)
+        target_x = np.linspace(0.0, 1.0, target_size, endpoint=False)
+        waveform = np.interp(target_x, source_x, waveform).astype(np.float32)
+    return waveform[-max_samples:]
 
 
-def _normalize_emotion_dict(emotions: Dict[str, Any]) -> Dict[str, float]:
-    """Accept DeepFace scores in either 0..1 or 0..100 and return 0..100."""
-    if not emotions:
-        return {
-            "angry": 0.0, "disgust": 0.0, "fear": 0.0,
-            "happy": 0.0, "sad": 0.0, "surprise": 0.0, "neutral": 100.0,
-        }
-    values = {k: float(v) for k, v in emotions.items()}
-    total = sum(max(0.0, v) for v in values.values()) or 1.0
-    # If values look like probabilities (sum ~1), convert to percent.
-    if total <= 1.5:
-        return {k: max(0.0, v) / total * 100.0 for k, v in values.items()}
-    # Already percent-like — re-normalize to sum 100 for safety.
-    return {k: max(0.0, v) / total * 100.0 for k, v in values.items()}
-
-
-def analyze_gaze(frame_bgr: np.ndarray, registry: ModelRegistry) -> FaceMeshCompatResult:
+def analyze_gaze(
+    frame_bgr: np.ndarray,
+    registry: ModelRegistry,
+) -> FaceMeshCompatResult:
     import mediapipe as mp
 
     frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
-    mp_image = mp.Image(
+    image = mp.Image(
         image_format=mp.ImageFormat.SRGB,
         data=np.ascontiguousarray(frame_rgb),
     )
-    detection = registry.face_mesh().detect(mp_image)
+    detection = registry.face_mesh().detect(image)
     if not detection.face_landmarks:
-        return FaceMeshCompatResult(multi_face_landmarks=None, blendshapes={})
+        return FaceMeshCompatResult(multi_face_landmarks=None)
 
     blendshapes: Dict[str, float] = {}
     if detection.face_blendshapes:
-        for cat in detection.face_blendshapes[0]:
-            blendshapes[str(cat.category_name)] = float(cat.score)
-
+        blendshapes = {
+            str(category.category_name): float(category.score)
+            for category in detection.face_blendshapes[0]
+        }
     return FaceMeshCompatResult(
-        multi_face_landmarks=[_LandmarkList(landmark=detection.face_landmarks[0])],
+        multi_face_landmarks=[_LandmarkList(detection.face_landmarks[0])],
         blendshapes=blendshapes,
     )
 
 
-def _neutral_deepface() -> Dict[str, Any]:
-    return {
-        "dominant_emotion": "neutral",
-        "emotion": {
-            "angry": 0.0, "disgust": 0.0, "fear": 0.0,
-            "happy": 0.0, "sad": 0.0, "surprise": 0.0, "neutral": 100.0,
-        },
-    }
+def analyze_audio_energy(waveform: np.ndarray) -> List[Dict[str, float | str]]:
+    """Compute bounded prosody descriptors used in extraction and serving."""
+    if waveform.size == 0:
+        return [
+            {"label": "vocal_activity", "score": 0.0},
+            {"label": "vocal_intensity", "score": 0.0},
+            {"label": "vocal_pitch", "score": 0.0},
+            {"label": "vocal_brightness", "score": 0.0},
+            {"label": "vocal_dynamics", "score": 0.0},
+            {"label": "vocal_zero_crossing", "score": 0.0},
+        ]
+    signal = np.asarray(waveform, dtype=np.float32)
+    rms = float(np.sqrt(np.mean(np.square(signal, dtype=np.float32))))
+    peak = float(np.max(np.abs(signal)))
+    activity = float(np.clip((rms - 0.003) / 0.06, 0.0, 1.0))
+    crest = peak / max(rms, 1e-6)
+    intensity = float(
+        np.clip(0.75 * ((rms - 0.012) / 0.075) + 0.25 * ((crest - 3.0) / 7.0), 0.0, 1.0)
+    )
 
+    centered = signal - float(signal.mean())
+    windowed = centered * np.hanning(centered.size).astype(np.float32)
+    spectrum = np.abs(np.fft.rfft(windowed))
+    frequencies = np.fft.rfftfreq(windowed.size, d=1.0 / DEFAULT_AUDIO_SR)
+    spectral_mass = float(spectrum.sum())
+    centroid = (
+        float(np.dot(spectrum, frequencies) / spectral_mass)
+        if spectral_mass > 1e-8
+        else 0.0
+    )
+    brightness = float(np.clip(centroid / 4_000.0, 0.0, 1.0))
 
-def neutral_sentiment() -> List[List[Dict[str, Any]]]:
-    return [[
-        {"label": "LABEL_1", "score": 1.0},
-        {"label": "LABEL_0", "score": 0.0},
-        {"label": "LABEL_2", "score": 0.0},
-    ]]
-
-
-def neutral_audio() -> List[Dict[str, Any]]:
-    return [{"label": "neutral", "score": 1.0}]
-
-
-def normalize_audio_for_stress(audio_output: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    normalized: List[Dict[str, Any]] = []
-    for entry in audio_output:
-        label = str(entry.get("label", "")).strip().lower()
-        score = float(entry.get("score", 0.0))
-        if label in AUDIO_STRESS_ALIASES:
-            normalized.append({"label": "stress", "score": score})
-        else:
-            normalized.append({"label": label, "score": score})
-    return normalized
-
-
-def average_hf_scores(all_scores: Sequence[Sequence[Dict[str, Any]]]) -> List[Dict[str, Any]]:
-    totals: Dict[str, float] = {}
-    for score_list in all_scores:
-        for entry in score_list:
-            label = str(entry["label"])
-            totals[label] = totals.get(label, 0.0) + float(entry["score"])
-    n = float(len(all_scores))
-    averaged = [{"label": k, "score": v / n} for k, v in totals.items()]
-    averaged.sort(key=lambda d: d["score"], reverse=True)
-    return averaged
-
-
-def decode_audio_wav(audio_base64: Optional[str], sample_rate: int = DEFAULT_AUDIO_SR) -> np.ndarray:
-    """Decode browser audio (wav/webm/ogg). Returns silence on failure."""
-    silence = np.zeros(sample_rate, dtype=np.float32)
-    if not audio_base64:
-        return silence
-
-    suffix = ".wav"
-    payload = audio_base64
-    if "," in audio_base64:
-        header, payload = audio_base64.split(",", 1)
-        header_l = header.lower()
-        if "webm" in header_l:
-            suffix = ".webm"
-        elif "ogg" in header_l:
-            suffix = ".ogg"
-        elif "mpeg" in header_l or "mp3" in header_l:
-            suffix = ".mp3"
-        elif "wav" in header_l:
-            suffix = ".wav"
-
-    tmp_path = None
-    try:
-        data = base64.b64decode(payload)
-        if not data:
-            return silence
-        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
-            tmp.write(data)
-            tmp_path = tmp.name
-
-        import librosa
-
-        waveform, _ = librosa.load(tmp_path, sr=sample_rate, mono=True)
-        if waveform.size == 0:
-            return silence
-        return waveform.astype(np.float32)
-    except Exception as exc:
-        logger.debug("Audio decode failed (%s): %s", suffix, exc or type(exc).__name__)
-        return silence
-    finally:
-        if tmp_path and os.path.exists(tmp_path):
-            os.remove(tmp_path)
-
-
-def analyze_audio_energy(waveform: np.ndarray) -> List[Dict[str, Any]]:
-    """Fast mic-energy stress — no HuggingFace models."""
-    if waveform.size == 0 or np.max(np.abs(waveform)) < 1e-4:
-        return neutral_audio()
-    rms = float(np.sqrt(np.mean(np.square(waveform.astype(np.float32)))))
-    energy_stress = float(min(1.0, max(0.0, (rms - 0.008) / 0.07)))
-    if energy_stress < 0.03:
-        return neutral_audio()
-    return [
-        {"label": "stress", "score": energy_stress},
-        {"label": "neutral", "score": 1.0 - energy_stress},
+    # FFT autocorrelation avoids the quadratic cost of direct correlation.
+    fft_size = 1 << max(1, (2 * centered.size - 1).bit_length())
+    fft = np.fft.rfft(centered, n=fft_size)
+    autocorrelation = np.fft.irfft(fft * np.conjugate(fft), n=fft_size)[
+        : centered.size
     ]
+    min_lag = max(1, DEFAULT_AUDIO_SR // 400)
+    max_lag = min(centered.size - 1, DEFAULT_AUDIO_SR // 70)
+    pitch_hz = 0.0
+    if max_lag > min_lag and autocorrelation[0] > 1e-8:
+        search = autocorrelation[min_lag : max_lag + 1]
+        lag = min_lag + int(np.argmax(search))
+        confidence = float(autocorrelation[lag] / autocorrelation[0])
+        if confidence >= 0.15:
+            pitch_hz = DEFAULT_AUDIO_SR / lag
+    pitch = float(np.clip((pitch_hz - 70.0) / 330.0, 0.0, 1.0))
 
-
-def analyze_audio(waveform: np.ndarray, registry: ModelRegistry) -> List[Dict[str, Any]]:
-    if waveform.size == 0 or np.max(np.abs(waveform)) < 1e-4:
-        return neutral_audio()
-
-    energy = analyze_audio_energy(waveform)
-    energy_stress = next((float(e["score"]) for e in energy if e.get("label") == "stress"), 0.0)
-
-    model_stress = 0.0
-    try:
-        pipe = registry.audio_pipe()
-        scores = pipe(waveform.tolist(), sampling_rate=DEFAULT_AUDIO_SR)
-        normalized = normalize_audio_for_stress(scores)
-        model_stress = max(
-            (float(e["score"]) for e in normalized if e.get("label") == "stress"),
-            default=0.0,
+    frame_size = max(1, DEFAULT_AUDIO_SR // 40)
+    usable = signal[: (signal.size // frame_size) * frame_size]
+    if usable.size:
+        frame_rms = np.sqrt(
+            np.mean(np.square(usable.reshape(-1, frame_size)), axis=1)
         )
-    except Exception as exc:
-        logger.debug("Audio classification failed: %s", exc)
+        variation = float(frame_rms.std()) / max(float(frame_rms.mean()), 1e-6)
+        # x/(1+x) preserves ordering without saturating expressive clips at 1.
+        dynamics = float(variation / (1.0 + variation))
+    else:
+        dynamics = 0.0
+    zero_crossings = float(np.mean(centered[:-1] * centered[1:] < 0)) if centered.size > 1 else 0.0
+    zero_crossing = float(np.clip(zero_crossings / 0.30, 0.0, 1.0))
 
-    combined = float(min(1.0, max(0.0, max(model_stress, energy_stress * 0.95))))
-    if combined < 0.03:
-        return neutral_audio()
     return [
-        {"label": "stress", "score": combined},
-        {"label": "neutral", "score": 1.0 - combined},
+        {"label": "vocal_activity", "score": activity},
+        {"label": "vocal_intensity", "score": intensity},
+        {"label": "vocal_pitch", "score": pitch},
+        {"label": "vocal_brightness", "score": brightness},
+        {"label": "vocal_dynamics", "score": dynamics},
+        {"label": "vocal_zero_crossing", "score": zero_crossing},
     ]
-
-
-def analyze_sentiment(waveform: np.ndarray, registry: ModelRegistry) -> List[List[Dict[str, Any]]]:
-    if waveform.size == 0 or np.max(np.abs(waveform)) < 1e-4:
-        return neutral_sentiment()
-    try:
-        model = registry.whisper()
-        result = model.transcribe(waveform, fp16=False, language=None, task="transcribe")
-        text = str(result.get("text", "")).strip()
-        if not text or len(text) < 2:
-            return neutral_sentiment()
-        return registry.sentiment_pipe(text)
-    except Exception as exc:
-        logger.debug("Sentiment pipeline failed: %s", exc)
-        return neutral_sentiment()

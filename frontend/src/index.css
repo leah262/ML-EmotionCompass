@@ -3,18 +3,19 @@
 @tailwind utilities;
 
 :root {
-  --sky: #e7f3f8;
-  --foam: #f7fbfd;
-  --ink: #17324a;
-  --soft: #5b7388;
-  --line: #d5e4ec;
+  --sky: #f0fdfa;
+  --foam: #f8fafc;
+  --ink: #1f2937;
+  --soft: #64748b;
+  --line: #dbe7e5;
   --card: #ffffff;
   --teal: #0d9488;
   --teal-deep: #0f766e;
-  --blue: #0284c7;
+  --teal-pale: #ccfbf1;
+  --blue: #3b82f6;
   --stop: #e11d48;
-  --font-display: "Fraunces", Georgia, serif;
-  --font-body: "Manrope", "Segoe UI", sans-serif;
+  --font-display: "Segoe UI", Arial, sans-serif;
+  --font-body: "Segoe UI", Arial, sans-serif;
 }
 
 * {
@@ -32,9 +33,9 @@ body {
   color: var(--ink);
   font-family: var(--font-body);
   background:
-    radial-gradient(900px 420px at 0% 0%, #cfeaf5 0%, transparent 60%),
-    radial-gradient(800px 480px at 100% 10%, #d9f3ee 0%, transparent 55%),
-    linear-gradient(180deg, var(--sky) 0%, var(--foam) 45%, #eef6f9 100%);
+    radial-gradient(800px 420px at 0% 0%, #ccfbf1 0%, transparent 62%),
+    radial-gradient(720px 440px at 100% 5%, #dbeafe 0%, transparent 58%),
+    linear-gradient(180deg, var(--foam) 0%, #f6faf9 100%);
   background-attachment: fixed;
 }
 
@@ -43,7 +44,7 @@ body {
 }
 
 .page {
-  width: min(1120px, calc(100% - 2rem));
+  width: min(1180px, calc(100% - 2rem));
   margin: 0 auto;
   padding: 1.5rem 0 2.75rem;
   display: grid;
@@ -65,12 +66,23 @@ body {
 }
 
 .logo-mark {
-  width: 2.5rem;
-  height: 2.5rem;
-  border-radius: 0.9rem;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 0.85rem;
   background:
     linear-gradient(135deg, var(--teal) 0%, var(--blue) 100%);
   box-shadow: 0 10px 24px rgba(13, 148, 136, 0.22);
+}
+
+.logo-mark i {
+  width: 0.8rem;
+  height: 0.8rem;
+  border: 2px solid rgba(255, 255, 255, 0.9);
+  border-radius: 50% 50% 50% 0;
+  transform: rotate(-45deg);
 }
 
 .header h1 {
@@ -86,6 +98,37 @@ body {
   margin: 0.2rem 0 0;
   color: var(--soft);
   font-size: 0.92rem;
+}
+
+.header__actions {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.system-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.75);
+  color: var(--soft);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.system-status i {
+  width: 0.48rem;
+  height: 0.48rem;
+  border-radius: 50%;
+  background: #94a3b8;
+}
+
+.system-status.is-live i {
+  background: #22c55e;
+  box-shadow: 0 0 0 4px rgba(34, 197, 94, 0.12);
 }
 
 .cta {
@@ -139,8 +182,8 @@ body {
 .signals {
   background: var(--card);
   border: 1px solid var(--line);
-  border-radius: 1.35rem;
-  box-shadow: 0 18px 40px rgba(23, 50, 74, 0.06);
+  border-radius: 1.15rem;
+  box-shadow: 0 12px 28px rgba(15, 118, 110, 0.07);
 }
 
 .camera-wrap {
@@ -290,7 +333,25 @@ body {
   display: flex;
   flex-direction: column;
   gap: 0.55rem;
-  border-top: 4px solid var(--mood);
+  border-top: 6px solid var(--mood);
+}
+
+.mood__title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.mood__icon {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 0.65rem;
+  background: color-mix(in srgb, var(--mood) 12%, white);
+  color: var(--mood);
+  font-size: 1.2rem;
+  font-weight: 800;
 }
 
 .mood__eyebrow,
@@ -405,7 +466,8 @@ body {
 .section-head h3 {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 1.25rem;
+  font-size: 1.3rem;
+  color: var(--ink);
 }
 
 .signals__grid {
@@ -476,7 +538,7 @@ body {
 .chip {
   padding: 0.85rem 0.9rem;
   border-radius: 0.9rem;
-  background: #f3f8fb;
+  background: #f8fafc;
   border: 1px solid var(--line);
 }
 
@@ -577,8 +639,44 @@ body {
 }
 
 .toast-error {
-  width: min(1120px, calc(100% - 2rem));
+  width: min(1180px, calc(100% - 2rem));
   margin: 1rem auto 0;
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  padding: 0.35rem 0;
+  color: var(--soft);
+  font-size: 0.78rem;
+  font-weight: 650;
+}
+
+.footer i {
+  color: var(--teal);
+  font-style: normal;
+}
+
+@media (max-width: 620px) {
+  .page {
+    width: min(100% - 1rem, 1180px);
+    padding-top: 0.75rem;
+  }
+
+  .header__actions {
+    justify-content: space-between;
+  }
+
+  .system-status {
+    display: none;
+  }
+
+  .cam {
+    min-height: 280px;
+  }
 }
 
 @keyframes in {

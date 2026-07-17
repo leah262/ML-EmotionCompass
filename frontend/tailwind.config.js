@@ -4,10 +4,10 @@ export default {
   theme: {
     extend: {
       colors: {
-        engaged: "#22c55e",
-        interested: "#3b82f6",
         bored: "#6b7280",
+        engaged: "#22c55e",
         uncomfortable: "#f97316",
+        interested: "#3b82f6",
       },
     },
   },

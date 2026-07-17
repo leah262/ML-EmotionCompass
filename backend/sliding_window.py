@@ -79,7 +79,7 @@ class SessionSmoother:
 
         now = time.time()
         if self.current_state is None:
-            # Bootstrap from first usable reading (don't default-stick on Engaged).
+            # Bootstrap from the first usable reading without a default class.
             if confidence >= self.min_confidence * 0.8 or len(self.predictions) >= 2:
                 self.current_state = candidate
                 self.last_change_ts = now
@@ -156,24 +156,14 @@ class SessionSmoother:
     @staticmethod
     def _build_transition_insight(previous: str, current: str) -> str:
         recommendations = {
-            ("Bored", "Engaged"): "Attention recovered — good moment to continue the topic.",
-            ("Engaged", "Bored"): "Engagement dropping — consider changing pace or asking a question.",
-            ("Engaged", "Uncomfortable"): "Signs of discomfort detected — check in with the participant.",
-            ("Uncomfortable", "Engaged"): "Participant appears more comfortable now.",
-            ("Bored", "Uncomfortable"): "Flat affect with stress signals — offer a short break.",
-            ("Interested", "Bored"): "Curiosity fading — simplify or add interaction.",
+            ("Bored", "Engaged"): "Cues shifted from low-energy toward engagement.",
+            ("Engaged", "Bored"): "Engagement cues cooled toward a lower-energy pattern.",
+            ("Bored", "Uncomfortable"): "Cues shifted from low-energy toward discomfort.",
+            ("Uncomfortable", "Bored"): "Discomfort cues eased toward a lower-energy pattern.",
+            ("Bored", "Interested"): "Attention/surprise cues appeared after a low-energy stretch.",
+            ("Interested", "Engaged"): "Attention cues moved toward sustained positive engagement.",
         }
         return recommendations.get(
             (previous, current),
-            f"Social state shifted from {previous} to {current}.",
+            f"Observable affect shifted from {previous} to {current}.",
         )
-
-
-class SmootherRegistry:
-    def __init__(self) -> None:
-        self._sessions: Dict[str, SessionSmoother] = {}
-
-    def get(self, session_id: str) -> SessionSmoother:
-        if session_id not in self._sessions:
-            self._sessions[session_id] = SessionSmoother()
-        return self._sessions[session_id]

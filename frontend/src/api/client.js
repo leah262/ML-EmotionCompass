@@ -1,7 +1,52 @@
-const API_BASE = import.meta.env.VITE_API_URL || "";
+/** Authenticated, timeout-bounded client for the FastAPI backend. */
+const API_BASE = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
+const API_TOKEN = String(import.meta.env.VITE_API_TOKEN || "");
+const parsedTimeout = Number(import.meta.env.VITE_API_TIMEOUT_MS || 15000);
+const API_TIMEOUT_MS = Number.isFinite(parsedTimeout) && parsedTimeout > 0 ? parsedTimeout : 15000;
+
+async function fetchJson(path, options = {}) {
+  if (API_TOKEN.length < 32) {
+    throw new Error(
+      "VITE_API_TOKEN is missing. Restart frontend with the same token as backend API_AUTH_TOKEN (see local.env or frontend/.env.development)."
+    );
+  }
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), API_TIMEOUT_MS);
+
+  try {
+    const response = await fetch(`${API_BASE}${path}`, {
+      ...options,
+      headers: {
+        Authorization: `Bearer ${API_TOKEN}`,
+        ...(options.headers || {}),
+      },
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      let message = `API request failed (${response.status})`;
+      try {
+        const body = await response.json();
+        if (body?.detail) {
+          message = typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail);
+        }
+      } catch {
+        // Keep the status-based message when the server did not return JSON.
+      }
+      throw new Error(message);
+    }
+    return await response.json();
+  } catch (error) {
+    if (error?.name === "AbortError") {
+      throw new Error(`API request timed out after ${API_TIMEOUT_MS} ms`);
+    }
+    throw error;
+  } finally {
+    window.clearTimeout(timeoutId);
+  }
+}
 
 export async function processFrame({ sessionId, frameBase64, audioBase64 }) {
-  const response = await fetch(`${API_BASE}/api/process-frame`, {
+  return fetchJson("/api/process-frame", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -10,32 +55,15 @@ export async function processFrame({ sessionId, frameBase64, audioBase64 }) {
       audio_base64: audioBase64 ?? null,
     }),
   });
-  if (!response.ok) {
-    let message = `Failed to process frame (${response.status})`;
-    try {
-      const body = await response.json();
-      if (body?.detail) {
-        message = typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail);
-      }
-    } catch {
-      /* ignore parse errors */
-    }
-    throw new Error(message || "Failed to process frame");
-  }
-  return response.json();
 }
 
 export async function fetchAnalytics(sessionId) {
-  const url = sessionId
-    ? `${API_BASE}/api/analytics?session_id=${encodeURIComponent(sessionId)}`
-    : `${API_BASE}/api/analytics`;
-  const response = await fetch(url);
-  if (!response.ok) throw new Error("Failed to fetch analytics");
-  return response.json();
+  const path = sessionId
+    ? `/api/analytics?session_id=${encodeURIComponent(sessionId)}`
+    : "/api/analytics";
+  return fetchJson(path);
 }
 
 export async function fetchMeta() {
-  const response = await fetch(`${API_BASE}/api/meta`);
-  if (!response.ok) throw new Error("Failed to fetch metadata");
-  return response.json();
+  return fetchJson("/api/meta");
 }
